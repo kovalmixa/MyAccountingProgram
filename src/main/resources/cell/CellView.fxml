@@ -5,7 +5,7 @@
 <?import javafx.scene.layout.VBox?>
 <?import javafx.scene.text.Text?>
 
-<AnchorPane minHeight="60.0" minWidth="100.0" xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1" fx:controller="MyAccountingProgram.viewControllers.CellViewController">
+<AnchorPane minHeight="60.0" minWidth="100.0" xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1" fx:controller="MyAccountingProgram.viewControllers.cell.CellViewController">
    <children>
       <VBox fx:id="cellRoot" spacing="4.0" 
             AnchorPane.bottomAnchor="5.0" 

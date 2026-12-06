@@ -6,11 +6,14 @@ import java.sql.*;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
 public class TransactionController {
+
+    public static final List<String> SUPPORTED_CURRENCIES = List.of("UAH", "USD");
 
     public enum TransactionType {
         INCOME,
@@ -116,6 +119,38 @@ public class TransactionController {
             e.printStackTrace();
         }
         return months;
+    }
+
+    public void updateTransaction(int id, LocalDate date, TransactionType type, String valcode, double amount, String description) {
+        String sql = "UPDATE transactions SET date = ?, type = ?, valcode = ?, amount = ?, description = ? WHERE id = ?";
+
+        try (Connection conn = DriverManager.getConnection(DataBaseHandler.DB_URL);
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, date.toString());
+            pstmt.setString(2, type.name());
+            pstmt.setString(3, valcode.toUpperCase());
+            pstmt.setDouble(4, Math.abs(amount));
+            pstmt.setString(5, description);
+            pstmt.setInt(6, id);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public List<String> getAvailableCurrencies() {
+        LinkedHashSet<String> currencies = new LinkedHashSet<>(SUPPORTED_CURRENCIES);
+        String sql = "SELECT DISTINCT valcode FROM transactions ORDER BY valcode";
+
+        try (Connection conn = DriverManager.getConnection(DataBaseHandler.DB_URL);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+
+            while (rs.next()) currencies.add(rs.getString("valcode"));
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return new ArrayList<>(currencies);
     }
 
     public void deleteTransaction(int id) {

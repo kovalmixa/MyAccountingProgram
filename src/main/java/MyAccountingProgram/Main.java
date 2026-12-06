@@ -15,7 +15,7 @@ public class Main extends Application{
     public void start(Stage stage) {
         try {
             ResourcesHandler resourcesHandler = ResourcesHandler.getInstance();
-            Parent root = resourcesHandler.loadFXML("/MainLayout.fxml");
+            Parent root = resourcesHandler.loadFXML("/MainView.fxml");
             Scene scene = new Scene(root);
             stage.setOnCloseRequest(event -> { System.exit(0); });
             stage.setScene(scene);

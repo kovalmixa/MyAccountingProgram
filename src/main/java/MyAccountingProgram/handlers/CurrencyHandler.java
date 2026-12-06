@@ -4,18 +4,25 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
 import MyAccountingProgram.database.CurrencyRateController;
 
 public class CurrencyHandler {
-
     private static final DateTimeFormatter API_OUT_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter API_IN_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
+    private static CurrencyHandler instance;
 
     private final CurrencyRateController database;
     private final HttpClient httpClient;
@@ -23,11 +30,16 @@ public class CurrencyHandler {
     public CurrencyHandler() {
         this.database = new CurrencyRateController();
         this.httpClient = HttpClient.newHttpClient();
+        // printAllRates();
+    }
+
+    public static CurrencyHandler getInstance() {
+        if (instance == null) instance = new CurrencyHandler();
+        return instance;
     }
 
     public Map<LocalDate, Double> getRatesFromDate(String valcode, LocalDate fromDate) {
         LocalDate today = LocalDate.now();
-
         if (!database.isDateCached(valcode, fromDate)) {
             Map<LocalDate, Double> fetchedRates = fetchRangeFromApi(valcode, fromDate, today);
             if (!fetchedRates.isEmpty()) database.saveRates(valcode, fetchedRates);
@@ -36,25 +48,33 @@ public class CurrencyHandler {
     }
 
     private Map<LocalDate, Double> fetchRangeFromApi(String valcode, LocalDate startDate, LocalDate endDate) {
-        String url = String.format(
-                "https://bank.gov.ua",
-                startDate.format(API_OUT_FORMAT),
-                endDate.format(API_OUT_FORMAT),
-                valcode
-        );
+        Map<LocalDate, Double> allRates = new LinkedHashMap<>();
+        LocalDate current = startDate;
 
-        try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        while (!current.isAfter(endDate)) {
+            String url = String.format(
+                    "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?valcode=%s&date=%s&json",
+                    valcode,
+                    current.format(API_OUT_FORMAT)
+            );
 
-            return parseJson(response.body());
-        } catch (Exception e) {
-            e.printStackTrace();
-            return Map.of();
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .GET()
+                        .build();
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                
+                Map<LocalDate, Double> dayRate = parseJson(response.body());
+                allRates.putAll(dayRate);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            
+            current = current.plusDays(1);
         }
+        
+        return allRates;
     }
 
     private Map<LocalDate, Double> parseJson(String json) {
@@ -75,5 +95,51 @@ public class CurrencyHandler {
             }
         }
         return parsedRates;
+    }
+
+    public void printAllRates() {
+        String sql = "SELECT valcode, rate_date, rate FROM currency_rates ORDER BY rate_date DESC";
+        try (Connection conn = DriverManager.getConnection(DataBaseHandler.DB_URL);
+             var stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            
+            System.out.println("--- Содержимое таблицы currency_rates ---");
+            boolean hasData = false;
+            while (rs.next()) {
+                hasData = true;
+                String valcode = rs.getString("valcode");
+                String date = rs.getString("rate_date");
+                double rate = rs.getDouble("rate");
+                System.out.printf("Валюта: %s | Дата: %s | Курс: %.4f%n", valcode, date, rate);
+            }
+            if (!hasData) {
+                System.out.println("Таблица пуста!");
+            }
+            System.out.println("------------------------------------------");
+            
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public List<Double> ConvertToUAH(Map<String, Double> currencyAmounts, LocalDate date) {
+        return currencyAmounts.entrySet().stream()
+            .mapToDouble(entry -> {
+                double amount = entry.getValue();
+                String code = entry.getKey();
+                if ("UAH".equals(code)) return amount;
+                var currencyHandler = CurrencyHandler.getInstance();
+                Map<LocalDate, Double> ratesMap = currencyHandler.getRatesFromDate(code, LocalDate.now());
+                double safeRate = 1.0;
+                
+                if (ratesMap != null) {
+                    Double rate = ratesMap.get(date);
+                    if (rate != null) safeRate = rate;
+                    else if (!ratesMap.isEmpty()) safeRate = ratesMap.values().iterator().next();
+                }
+                return amount * safeRate;
+            })
+            .boxed()
+            .collect(Collectors.toList());
     }
 }

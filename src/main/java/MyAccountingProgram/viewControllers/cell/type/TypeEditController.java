@@ -1,4 +1,4 @@
-package MyAccountingProgram.viewControllers;
+package MyAccountingProgram.viewControllers.cell.type;
 
 import MyAccountingProgram.database.TransactionController.TransactionType;
 import MyAccountingProgram.database.TransactionTypeController;
@@ -11,7 +11,7 @@ import javafx.scene.control.TextField;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
-public class EditTypeController {
+public class TypeEditController {
     private static final String IN_REPORT_YES = "In the report: Yes";
     private static final String IN_REPORT_NO = "In the report: No";
     private static final String FLOW_INCOME = "Income";

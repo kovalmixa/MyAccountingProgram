@@ -1,11 +1,14 @@
-package MyAccountingProgram.viewControllers;
+package MyAccountingProgram.viewControllers.cell;
 
 import MyAccountingProgram.database.TransactionController;
 import MyAccountingProgram.database.TransactionController.Transaction;
 import MyAccountingProgram.database.TransactionController.TransactionType;
 import MyAccountingProgram.handlers.AppContext;
+import MyAccountingProgram.handlers.FFHelper;
 import MyAccountingProgram.handlers.ResourcesHandler;
 import MyAccountingProgram.handlers.ResourcesHandler.Loaded;
+import MyAccountingProgram.viewControllers.cell.transaction.TransactionEditController;
+import MyAccountingProgram.viewControllers.cell.transaction.TransactionViewController;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -13,24 +16,22 @@ import javafx.scene.control.RadioButton;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.scene.text.Text;
 import javafx.stage.Window;
 
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Locale;
-
 public class CellEditController {
-
     private final ResourcesHandler resources = ResourcesHandler.getInstance();
     private final TransactionController transactionController = AppContext.getInstance().transactions();
-
+    
     @FXML
     private Text titleText;
 
     @FXML
-    private GridPane transactionsGrid;
+    private VBox transactionsVBox;
 
     @FXML
     private Button addTransactionButton;
@@ -46,6 +47,7 @@ public class CellEditController {
 
     private LocalDate date = LocalDate.now();
     private ToggleGroup selectionGroup = new ToggleGroup();
+    private String addTransactionText;
 
     @FXML
     public void initialize() {
@@ -53,14 +55,12 @@ public class CellEditController {
         categoryColumn.setPercentWidth(65.0);
         ColumnConstraints amountColumn = new ColumnConstraints();
         amountColumn.setPercentWidth(35.0);
-        transactionsGrid.getColumnConstraints().setAll(categoryColumn, amountColumn);
-        transactionsGrid.getRowConstraints().clear();
-        transactionsGrid.setVgap(6.0);
 
+        addTransactionText = addTransactionButton.getText();
         addTransactionButton.setOnAction(event -> openAddTransaction());
         removeTransactionButton.setOnAction(event -> removeSelectedTransaction());
-        addTypeButton.setOnAction(event -> openDialog("/cell/type/EditType.fxml", "Add type"));
-        removeTypeButton.setOnAction(event -> openDialog("/cell/type/RemoveType.fxml", "Remove type"));
+        addTypeButton.setOnAction(event -> openDialog("/cell/type/TypeEdit.fxml", "Add type"));
+        removeTypeButton.setOnAction(event -> openDialog("/cell/type/TypeRemoveEdit.fxml", "Remove type"));
 
         refresh();
     }
@@ -72,32 +72,47 @@ public class CellEditController {
 
     private void refresh() {
         titleText.setText("Transactions for " + date);
-        transactionsGrid.getChildren().clear();
+        transactionsVBox.getChildren().clear();
         selectionGroup = new ToggleGroup();
-        selectionGroup.selectedToggleProperty().addListener((obs, oldValue, newValue) ->
-                removeTransactionButton.setDisable(newValue == null));
+        addTransactionButton.setText(addTransactionText);
+        selectionGroup.selectedToggleProperty().addListener((obs, oldValue, newValue) -> {
+            removeTransactionButton.setDisable(newValue == null);
+            addTransactionButton.setText(newValue == null ? addTransactionText : "Edit transaction");
+        });
         removeTransactionButton.setDisable(true);
 
         List<Transaction> transactions = transactionController.getTransactionsByPeriod(date, date);
         if (transactions.isEmpty()) {
-            transactionsGrid.add(new Label("No transactions for this day yet."), 0, 0, 2, 1);
+            transactionsVBox.getChildren().add(new Label("No transactions for this day yet."));
             return;
         }
 
-        int row = 0;
+        double min = 0, max = 0;
         for (Transaction transaction : transactions) {
-            String category = transaction.description() == null || transaction.description().isBlank()
-                    ? transaction.type().name() : transaction.description();
-            RadioButton radio = new RadioButton(category);
-            radio.setToggleGroup(selectionGroup);
-            radio.setUserData(transaction);
+            double amount = transaction.amount();
+            if (min > amount) min = amount;
+            if (max < amount) max = amount;
+        }
 
-            String sign = transaction.type() == TransactionType.INCOME ? "+" : "-";
-            Label amount = new Label(String.format(Locale.ROOT, "%s%.2f %s", sign, transaction.amount(), transaction.valcode()));
+        for (var transaction : transactions) {
+            Color base = transaction.type() == TransactionType.INCOME ? Color.GREEN : Color.RED;
+            String hex = FFHelper.colorToHex(Color.WHITE.interpolate(base, 0.3));
+            
+            Loaded<TransactionViewController> transactionView =
+                ResourcesHandler.getInstance().loadWithController("/cell/transaction/TransactionView.fxml");
+            if (transactionView == null) continue;
 
-            transactionsGrid.add(radio, 0, row);
-            transactionsGrid.add(amount, 1, row);
-            row++;
+            if (transactionView.root() instanceof javafx.scene.layout.Pane pane) {
+                RadioButton radio = new RadioButton();
+                radio.setToggleGroup(selectionGroup);
+                radio.setUserData(transaction);
+                pane.getChildren().add(0, radio);
+                transactionView.controller().setSelectionAction(() -> radio.setSelected(true));
+            }
+
+            transactionView.controller().setBackgroundColor(hex);
+            transactionView.controller().setData(transaction);
+            transactionsVBox.getChildren().add(transactionView.root());
         }
     }
 
@@ -110,10 +125,12 @@ public class CellEditController {
     }
 
     private void openAddTransaction() {
-        Loaded<EditTransactionController> loaded = resources.loadWithController("/cell/transaction/EditTransaction.fxml");
+        Loaded<TransactionEditController> loaded = resources.loadWithController("/cell/transaction/TransactionEdit.fxml");
         if (loaded == null) return;
-        loaded.controller().setDate(date);
-        resources.showModal("Add transaction", loaded.root(), ownerWindow());
+        Toggle selected = selectionGroup.getSelectedToggle();
+        Transaction transaction = selected == null ? null : (Transaction) selected.getUserData();
+        loaded.controller().setData(date, transaction);
+        resources.showModal(transaction == null ? "Add transaction" : "Edit transaction", loaded.root(), ownerWindow());
         refresh();
     }
 
@@ -124,6 +141,6 @@ public class CellEditController {
     }
 
     private Window ownerWindow() {
-        return transactionsGrid.getScene() == null ? null : transactionsGrid.getScene().getWindow();
+        return transactionsVBox.getScene() == null ? null : transactionsVBox.getScene().getWindow();
     }
 }

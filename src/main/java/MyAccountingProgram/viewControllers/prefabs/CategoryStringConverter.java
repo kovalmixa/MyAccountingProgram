@@ -1,4 +1,4 @@
-package MyAccountingProgram.viewControllers;
+package MyAccountingProgram.viewControllers.prefabs;
 
 import MyAccountingProgram.database.TransactionController.TransactionType;
 import MyAccountingProgram.database.TransactionTypeController.Category;
@@ -13,6 +13,6 @@ public class CategoryStringConverter extends StringConverter<Category> {
 
     @Override
     public Category fromString(String string) {
-        return null; // ComboBox не редактируемый
+        return null;
     }
 }

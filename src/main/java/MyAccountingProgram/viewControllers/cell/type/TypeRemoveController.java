@@ -1,14 +1,15 @@
-package MyAccountingProgram.viewControllers;
+package MyAccountingProgram.viewControllers.cell.type;
 
 import MyAccountingProgram.database.TransactionTypeController;
 import MyAccountingProgram.database.TransactionTypeController.Category;
 import MyAccountingProgram.handlers.AppContext;
 import MyAccountingProgram.handlers.ResourcesHandler;
+import MyAccountingProgram.viewControllers.prefabs.CategoryStringConverter;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 
-public class RemoveTypeController {
+public class TypeRemoveController {
 
     private final ResourcesHandler resources = ResourcesHandler.getInstance();
     private final TransactionTypeController typeController = AppContext.getInstance().types();
