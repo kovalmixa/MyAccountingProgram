@@ -72,6 +72,8 @@ public class LineChartController {
         });
 
         slopeValue = 0.0;
+        double percentGrowth = 0.0;
+
         if (points.size() >= 2) {
             var linRegParams = FFHelper.getLineRegressionParams(pointsDouble);
             slopeValue = linRegParams.a();
@@ -80,13 +82,12 @@ public class LineChartController {
             trendSeries.setName("Тренд");
 
             YearMonth endDate = points.keySet().stream().max(YearMonth::compareTo).orElse(startDate);
-
             double startX = 0;
             double endX = (double) ChronoUnit.MONTHS.between(startDate, endDate);
-
             double startY = linRegParams.a() * startX + linRegParams.b();
             double endY = linRegParams.a() * endX + linRegParams.b();
 
+            percentGrowth = (startY != 0) ? ((endY - startY) / Math.abs(startY)) * 100.0 : 0.0;
             trendSeries.getData().add(new XYChart.Data<>(startX, startY));
             trendSeries.getData().add(new XYChart.Data<>(endX, endY));
 
@@ -110,10 +111,9 @@ public class LineChartController {
         setSumValueText(String.format("Total: %.2f", sumValue));
         setSumTextColor(FFHelper.signColor(sumValue));
 
-        setSlopeText(String.format("Growth: %.2f", slopeValue) + '%');
-        setSlopeTextColor(FFHelper.signColor(slopeValue));
+        setSlopeText(String.format("Growth: %.2f%%", percentGrowth));
+        setSlopeTextColor(FFHelper.signColor(percentGrowth));
     }
-
 
     public void setSumValueText(String text) { sumText.setText(text); }
     public void setSumTextColor(Color color) { sumText.setFill(color); }

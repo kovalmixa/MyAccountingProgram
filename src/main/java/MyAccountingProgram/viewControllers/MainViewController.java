@@ -578,7 +578,9 @@ public class MainViewController {
 
     private double toDisplayAmount(Transaction t) {
         String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
+        System.out.println("Currency filter: " + currencyFilter);
         if (currencyFilter != null || "UAH".equalsIgnoreCase(t.valcode())) return t.amount();
+        System.out.println(String.format("Amount: %.2f, %s", t.amount(), t.valcode()));
         return currencyHandler.ConvertToUAH(Map.of(t.valcode(), t.amount()), t.date())
                 .stream().mapToDouble(Double::doubleValue).sum();
     }

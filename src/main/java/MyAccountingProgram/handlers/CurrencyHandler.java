@@ -66,20 +66,26 @@ public class CurrencyHandler {
 
     private Map<String, Double> parseRatesByCurrency(String json) {
         Map<String, Double> parsedRates = new LinkedHashMap<>();
-        String[] entries = json.split("\\},\\{");
-        Pattern ccPattern = Pattern.compile("\"cc\":\"([A-Z]{3})\"");
-        Pattern ratePattern = Pattern.compile("\"rate\":([0-9.]+)");
-
-        for (String entry : entries) {
-            Matcher ccMatcher = ccPattern.matcher(entry);
-            Matcher rateMatcher = ratePattern.matcher(entry);
-
-            if (ccMatcher.find() && rateMatcher.find()) {
-                String currencyCode = ccMatcher.group(1);
-                double rate = Double.parseDouble(rateMatcher.group(1));
+        
+        // Экранируем слэши для Java-строк: \\} вместо \}
+        Matcher matcher = Pattern.compile("\"cc\":\"([A-Z]{3})\"[^\\}]*\"rate\":([0-9.]+)").matcher(json);
+        while (matcher.find()) {
+            String currencyCode = matcher.group(1);
+            double rate = Double.parseDouble(matcher.group(2));
+            parsedRates.put(currencyCode, rate);
+        }
+        
+        // Запасной вариант с правильным экранированием
+        if (parsedRates.isEmpty()) {
+            Matcher altMatcher = Pattern.compile("\"rate\":([0-9.]+)[^\\}]*\"cc\":\"([A-Z]{3})\"").matcher(json);
+            while (altMatcher.find()) {
+                double rate = Double.parseDouble(altMatcher.group(1));
+                String currencyCode = altMatcher.group(2);
                 parsedRates.put(currencyCode, rate);
             }
         }
+        
+        parsedRates.put("UAH", 1.0);
         return parsedRates;
     }
 

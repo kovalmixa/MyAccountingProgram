@@ -2,6 +2,7 @@ target/
 custom-jre/
 dist/
 input-jar/
+*.db
 
 ### Java template
 *.class
