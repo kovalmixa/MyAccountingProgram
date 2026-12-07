@@ -1,5 +1,3 @@
-//#region imports
-
 package MyAccountingProgram.viewControllers;
 
 import MyAccountingProgram.database.TransactionController;
@@ -19,17 +17,14 @@ import javafx.application.Platform;
 import javafx.fxml.FXML;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.Scene;
 import javafx.scene.chart.PieChart;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.TabPane;
-import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.RowConstraints;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Text;
@@ -38,7 +33,6 @@ import java.time.LocalDate;
 import java.time.Year;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -51,8 +45,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
-//#endregion imports
-
 public class MainViewController {
     //#region Fields
 
@@ -63,25 +55,25 @@ public class MainViewController {
 
     private record Summary(Map<String, Double> groups, double income, double loss) {}
     private enum TimePeriod {
-        ALL("Всі періоди") {
+        ALL("All") {
             @Override
             public LocalDate getStartDate() {
                 return LocalDate.MIN;
             }
         },
-        FIVE_YEARS("5 років") {
+        FIVE_YEARS("5 years") {
             @Override
             public LocalDate getStartDate() {
                 return LocalDate.now().minusYears(5);
             }
         },
-        ONE_YEAR("1 рік") {
+        ONE_YEAR("1 year") {
             @Override
             public LocalDate getStartDate() {
                 return LocalDate.now().minusYears(1);
             }
         },
-        SIX_MONTHS("6 місяців") {
+        SIX_MONTHS("6 months") {
             @Override
             public LocalDate getStartDate() {
                 return LocalDate.now().minusMonths(6);
@@ -112,11 +104,14 @@ public class MainViewController {
     private final Set<YearMonth> sessionMonths = new HashSet<>();
 
     private String selectedRateCurrency = "USD";
+    private TimePeriod selectedTimePeriod = TimePeriod.SIX_MONTHS;
     private Set<YearMonth> dbMonths = Set.of();
     private YearMonth selectedMonth = YearMonth.now();
     private boolean updatingYearList;
 
     private String selectedCurrency = ALL_CURRENCIES;
+    private String selectedCurrency2 = ALL_CURRENCIES;
+    private boolean updatingPeriodList;
     private boolean updatingCurrencyList;
 
     private PieChartController incomePie;
@@ -259,7 +254,20 @@ public class MainViewController {
             Platform.runLater(this::render);
         });
 
+        // Отдельный лисенер для второй вкладки, не затрагивающий первую вкладку
+        currencyList2.valueProperty().addListener((obs, oldCurrency, newCurrency) -> {
+            if (updatingCurrencyList || newCurrency == null || newCurrency.equals(selectedCurrency2)) return;
+            selectedCurrency2 = newCurrency;
+            Platform.runLater(this::render);
+        });
+
         tabPane.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> {
+            Platform.runLater(this::render);
+        });
+
+        periodList.valueProperty().addListener((obs, oldPeriod, newPeriod) -> {
+            if (updatingPeriodList || newPeriod == null || newPeriod.equals(selectedTimePeriod)) return;
+            selectedTimePeriod = newPeriod;
             Platform.runLater(this::render);
         });
     }
@@ -289,9 +297,10 @@ public class MainViewController {
             List<String> availableCurrencies = transactionController.getAvailableCurrencies();
             if (availableCurrencies.isEmpty()) availableCurrencies = List.of("USD", "EUR");
             
+            // Настройка собственного селектора валюты для графика курса (не трогает общие фильтры)
             exchangeRateLineChart.setupCurrencySelector(availableCurrencies, selectedRateCurrency, () -> {
                 selectedRateCurrency = exchangeRateLineChart.getSelectedRateCurrency();
-                Platform.runLater(this::updateTotalViewAndCharts);
+                updateExchangeRateChartOnly(); // Обновляем только график курса
             });
         }
     }
@@ -346,7 +355,7 @@ public class MainViewController {
         }
     }
 
-    private void updateCurrencyList(ComboBox<String> source) {
+    private void updateCurrencyList(ComboBox<String> source, String currentSelection) {
         LinkedHashSet<String> items = new LinkedHashSet<>();
         items.add(ALL_CURRENCIES);
         items.addAll(transactionController.getAvailableCurrencies());
@@ -354,7 +363,7 @@ public class MainViewController {
         updatingCurrencyList = true;
         try {
             source.getItems().setAll(items);
-            source.setValue(selectedCurrency);
+            source.setValue(currentSelection);
         } finally {
             updatingCurrencyList = false;
         }
@@ -364,27 +373,27 @@ public class MainViewController {
         LinkedHashSet<TimePeriod> items = new LinkedHashSet<>();
         items.addAll(List.of(TimePeriod.values()));
 
-        updatingCurrencyList = true;
+        updatingPeriodList = true;
         try {
             periodList.getItems().setAll(items);
-            periodList.setValue(TimePeriod.SIX_MONTHS);
+            periodList.setValue(selectedTimePeriod);
         } finally {
-            updatingCurrencyList = false;
+            updatingPeriodList = false;
         }
     }
 
     private List<Transaction> getMonthTransactions(YearMonth month) {
-        String currencyFilter = getCurrencyFilter();
+        String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
         return transactionController.getTransactionsByPeriod(month.atDay(1), month.atEndOfMonth())
                 .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();
     }
 
-    private String getCurrencyFilter() {
-        return ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
-    }
-
     private String getDisplayCurrency() {
         return ALL_CURRENCIES.equals(selectedCurrency) ? "UAH" : selectedCurrency;
+    }
+
+    private String getDisplayCurrency2() {
+        return ALL_CURRENCIES.equals(selectedCurrency2) ? "UAH" : selectedCurrency2;
     }
 
     //#endregion Navigation & Period Control
@@ -398,7 +407,7 @@ public class MainViewController {
 
         if (activeTab == 1) {
             updateLineChartsPeriodList();
-            updateCurrencyList(currencyList2);
+            updateCurrencyList(currencyList2, selectedCurrency2);
             updateTotalViewAndCharts();
         }
         else {
@@ -411,7 +420,7 @@ public class MainViewController {
 
             monthTitle.setText(MONTH_FORMAT.format(selectedMonth));
             updateYearList();
-            updateCurrencyList(currencyList1);
+            updateCurrencyList(currencyList1, selectedCurrency);
             updateNavigationButtons();
             if (exists) buildMonthTable(monthTransactions);
             else buildCreatePlaceholder();
@@ -578,8 +587,9 @@ public class MainViewController {
     }
 
     private double toDisplayAmount(Transaction t) {
-        if (getCurrencyFilter() != null || "UAH".equalsIgnoreCase(t.valcode())) return t.amount();
-        return currencyHandler.ConvertToUAH(Map.of(t.valcode(), t.amount()), LocalDate.now())
+        String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
+        if (currencyFilter != null || "UAH".equalsIgnoreCase(t.valcode())) return t.amount();
+        return currencyHandler.ConvertToUAH(Map.of(t.valcode(), t.amount()), t.date())
                 .stream().mapToDouble(Double::doubleValue).sum();
     }
 
@@ -620,40 +630,48 @@ public class MainViewController {
         changeText.setFill(FFHelper.signColor(isInverseColor ? -value : value));
     }
 
-    private void updateTotalViewAndCharts() {
-        var selectedTimePeriod = periodList.getValue();
-        if (selectedTimePeriod == null) return;
+    private void updateExchangeRateChartOnly() {
+        if (exchangeRateLineChart == null) return;
+        var period = periodList != null && periodList.getValue() != null ? periodList.getValue() : selectedTimePeriod;
+        var exchangeRates = currencyHandler.getRatesFromDate(selectedRateCurrency, period.getStartDate());
+        exchangeRateLineChart.setData(String.format("EXCHANGE RATE (%s)", selectedRateCurrency), exchangeRates, Color.GREEN);
+        exchangeRateLineChart.setSumValueText(String.format("Current: %,.2f", currencyHandler.getExchangeRateForToday(selectedRateCurrency)));
+    }
 
-        String currencyFilter = getCurrencyFilter();
-        String rateCurrencyFilter = (exchangeRateLineChart != null && exchangeRateLineChart.getSelectedRateCurrency() != null)
-                ? exchangeRateLineChart.getSelectedRateCurrency()
-                : selectedRateCurrency;
-        var transactions = transactionController.getTransactionsByPeriod(selectedTimePeriod.getStartDate(), LocalDate.now())
+    private void updateTotalViewAndCharts() {
+        var currentPeriod = periodList.getValue();
+        if (currentPeriod == null) currentPeriod = selectedTimePeriod;
+
+        String currency = getDisplayCurrency2();
+        String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency2) ? null : selectedCurrency2;
+        
+        var transactions = transactionController.getTransactionsByPeriod(currentPeriod.getStartDate(), LocalDate.now())
             .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();        
-        var exchangeRates = currencyHandler.getRatesFromDate(rateCurrencyFilter, selectedTimePeriod.getStartDate());
+
         Map<LocalDate, Double> incomes = new TreeMap<>();
         Map<LocalDate, Double> losses = new TreeMap<>();
         Map<LocalDate, Double> totals = new TreeMap<>();
 
         for (var t : transactions) {
-            if(t.type() == TransactionType.INCOME) incomes.merge(t.date(), t.amount(), Double::sum);
-            else losses.merge(t.date(), t.amount(), Double::sum);
-        }
-
-        for (var key : incomes.keySet()) {
-            double income = incomes.get(key);
-            double loss = losses.getOrDefault(key, 0.0);
-            totals.put(key, income - loss);
-        }
-        for (var key : losses.keySet()) {
-            if (!totals.containsKey(key)) {
-                totals.put(key, -losses.get(key));
+            double convertedAmount = t.amount();
+            if ("UAH".equalsIgnoreCase(currency) && !"UAH".equalsIgnoreCase(t.valcode())) {
+                List<Double> converted = currencyHandler.ConvertToUAH(Map.of(t.valcode(), t.amount()), t.date());
+                if (!converted.isEmpty()) convertedAmount = converted.get(0);
             }
+            
+            if (t.type() == TransactionType.INCOME) incomes.merge(t.date(), convertedAmount, Double::sum);
+            else losses.merge(t.date(), convertedAmount, Double::sum);
         }
 
-        String currency = getDisplayCurrency();
-        double currentExchangeRate = currencyHandler.getRatesFromDate(rateCurrencyFilter, LocalDate.now())
-            .values().stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+        Set<LocalDate> allDates = new TreeSet<>();
+        allDates.addAll(incomes.keySet());
+        allDates.addAll(losses.keySet());
+
+        for (LocalDate date : allDates) {
+            double income = incomes.getOrDefault(date, 0.0);
+            double loss = losses.getOrDefault(date, 0.0);
+            totals.put(date, income - loss);
+        }
 
         incomeLineChart.setData(String.format("INCOME (%s)", currency), incomes, Color.GREEN);
         incomeLineChart.setSumValueText("Total: " + FFHelper.formatMoney(incomeLineChart.getSumValue(), currency));
@@ -665,8 +683,7 @@ public class MainViewController {
         totalLineChart.setData(String.format("TOTAL (%s)", currency), totals, Color.GREEN);
         totalLineChart.setSumValueText("Total: " + FFHelper.formatMoney(totalLineChart.getSumValue(), currency));
 
-        exchangeRateLineChart.setData(String.format("EXCHANGE RATE (%s)", rateCurrencyFilter), exchangeRates, Color.GREEN);
-        exchangeRateLineChart.setSumValueText(String.format("Current: %,.2f", currentExchangeRate));
+        updateExchangeRateChartOnly();
 
         int activeDays = Math.max(1, (int) transactions.stream().map(Transaction::date).distinct().count());
         double totalIncomeSum = incomes.values().stream().mapToDouble(Double::doubleValue).sum();

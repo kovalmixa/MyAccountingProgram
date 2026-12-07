@@ -1,4 +1,7 @@
 target/
+custom-jre/
+dist/
+input-jar/
 
 ### Java template
 *.class

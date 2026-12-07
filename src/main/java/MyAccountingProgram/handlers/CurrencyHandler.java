@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,16 +27,85 @@ public class CurrencyHandler {
 
     private final CurrencyRateController database;
     private final HttpClient httpClient;
+    private Map<String, Double> exchangeRates = new HashMap<>(); 
 
     public CurrencyHandler() {
         this.database = new CurrencyRateController();
         this.httpClient = HttpClient.newHttpClient();
+        
+        this.exchangeRates = fetchRatesForDate(LocalDate.now());
+        this.exchangeRates.put("UAH", 1.0);
         // printAllRates();
     }
 
     public static CurrencyHandler getInstance() {
         if (instance == null) instance = new CurrencyHandler();
         return instance;
+    }
+
+    public double getExchangeRateForToday(String valcode) {
+        return exchangeRates.getOrDefault(valcode, 0.0);
+    }
+
+    private Map<String, Double> fetchRatesForDate(LocalDate date) {
+        Map<String, Double> rates = new HashMap<>();
+        String url = String.format(
+                "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?date=%s&json",
+                date.format(API_OUT_FORMAT)
+        );
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            
+            rates = parseRatesByCurrency(response.body());
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return rates;
+    }
+
+    private Map<LocalDate, Double> parseRatesByDate(String json) {
+        Map<LocalDate, Double> parsedRates = new LinkedHashMap<>();
+
+        String[] entries = json.split("\\},\\{");
+        Pattern datePattern = Pattern.compile("\"exchangedate\":\"(\\d{2}\\.\\d{2}\\.\\d{4})\"");
+        Pattern ratePattern = Pattern.compile("\"rate\":([0-9.]+)");
+
+        for (String entry : entries) {
+            Matcher dateMatcher = datePattern.matcher(entry);
+            Matcher rateMatcher = ratePattern.matcher(entry);
+
+            if (dateMatcher.find() && rateMatcher.find()) {
+                LocalDate parsedDate = LocalDate.parse(dateMatcher.group(1), API_IN_FORMAT);
+                double rate = Double.parseDouble(rateMatcher.group(1));
+                parsedRates.put(parsedDate, rate);
+            }
+        }
+        return parsedRates;
+    }
+
+    private Map<String, Double> parseRatesByCurrency(String json) {
+        Map<String, Double> parsedRates = new LinkedHashMap<>();
+
+        String[] entries = json.split("\\},\\{");
+        Pattern ccPattern = Pattern.compile("\"cc\":\"([A-Z]{3})\"");
+        Pattern ratePattern = Pattern.compile("\"rate\":([0-9.]+)");
+
+        for (String entry : entries) {
+            Matcher ccMatcher = ccPattern.matcher(entry);
+            Matcher rateMatcher = ratePattern.matcher(entry);
+
+            if (ccMatcher.find() && rateMatcher.find()) {
+                String currencyCode = ccMatcher.group(1);
+                double rate = Double.parseDouble(rateMatcher.group(1));
+                parsedRates.put(currencyCode, rate);
+            }
+        }
+        return parsedRates;
     }
 
     public Map<LocalDate, Double> getRatesFromDate(String valcode, LocalDate fromDate) {
@@ -65,7 +135,7 @@ public class CurrencyHandler {
                         .build();
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
                 
-                Map<LocalDate, Double> dayRate = parseJson(response.body());
+                Map<LocalDate, Double> dayRate = parseRatesByDate(response.body());
                 allRates.putAll(dayRate);
             } catch (Exception e) {
                 e.printStackTrace();
@@ -75,26 +145,6 @@ public class CurrencyHandler {
         }
         
         return allRates;
-    }
-
-    private Map<LocalDate, Double> parseJson(String json) {
-        Map<LocalDate, Double> parsedRates = new LinkedHashMap<>();
-
-        String[] entries = json.split("\\},\\{");
-        Pattern datePattern = Pattern.compile("\"exchangedate\":\"(\\d{2}\\.\\d{2}\\.\\d{4})\"");
-        Pattern ratePattern = Pattern.compile("\"rate\":([0-9.]+)");
-
-        for (String entry : entries) {
-            Matcher dateMatcher = datePattern.matcher(entry);
-            Matcher rateMatcher = ratePattern.matcher(entry);
-
-            if (dateMatcher.find() && rateMatcher.find()) {
-                LocalDate parsedDate = LocalDate.parse(dateMatcher.group(1), API_IN_FORMAT);
-                double rate = Double.parseDouble(rateMatcher.group(1));
-                parsedRates.put(parsedDate, rate);
-            }
-        }
-        return parsedRates;
     }
 
     public void printAllRates() {
