@@ -4,13 +4,11 @@ import javafx.fxml.FXML;
 import javafx.scene.Node;
 import javafx.scene.chart.AreaChart;
 import javafx.scene.chart.XYChart;
-import javafx.scene.control.ComboBox;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Text;
 
-import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -29,42 +27,21 @@ public class LineChartController {
     @FXML
     private Text linePercText;
 
-    @FXML
-    private ComboBox<String> rateCurrencyComboBox;
-
-    public void setupCurrencySelector(List<String> currencies, String selectedCurrency, Runnable onCurrencyChanged) {
-        if (rateCurrencyComboBox != null) {
-            rateCurrencyComboBox.setVisible(true);
-            rateCurrencyComboBox.setManaged(true);
-            rateCurrencyComboBox.getItems().setAll(currencies);
-            rateCurrencyComboBox.setValue(selectedCurrency);
-
-            rateCurrencyComboBox.valueProperty().addListener((obs, oldVal, newVal) -> {
-                if (newVal != null && !newVal.equals(oldVal)) onCurrencyChanged.run();
-            });
-            rateCurrencyComboBox.getItems().remove("UAH");
-        }
+    public void setData(String title, Map<YearMonth, Double> points) {
+        setData(title, points, Color.web("#36b5f4"));
     }
 
-    public String getSelectedRateCurrency() {
-        return rateCurrencyComboBox != null ? rateCurrencyComboBox.getValue() : null;
-    }
-
-    public void setData(String title, Map<LocalDate, Double> points) {
-        setData(title, points, Color.web("#f44336"));
-    }
-
-    public void setData(String title, Map<LocalDate, Double> points, Color lineColor) {
+    public void setData(String title, Map<YearMonth, Double> points, Color lineColor) {
         lineChart.getData().clear();
         if (points == null || points.isEmpty()) return;
 
         sumValue = points.values().stream().mapToDouble(Double::doubleValue).sum();
-        LocalDate startDate = points.keySet().iterator().next();
+        YearMonth startDate = points.keySet().iterator().next();
         Map<Double, Double> pointsDouble = new TreeMap<>();
 
         for (var entry : points.entrySet()) {
-            double daysFromStart = (double) ChronoUnit.DAYS.between(startDate, entry.getKey());
-            pointsDouble.put(daysFromStart, entry.getValue());
+            double monthsFromStart = (double) ChronoUnit.MONTHS.between(startDate, entry.getKey());
+            pointsDouble.put(monthsFromStart, entry.getValue());
         }
 
         lineChart.setTitle(title);
@@ -74,7 +51,7 @@ public class LineChartController {
         XYChart.Series<Number, Number> series = new XYChart.Series<>();
         series.setName(title);
         points.forEach((date, rate) -> {
-            double x = (double) ChronoUnit.DAYS.between(startDate, date);
+            double x = (double) ChronoUnit.MONTHS.between(startDate, date);
             series.getData().add(new XYChart.Data<>(x, rate));
         });
         lineChart.getData().add(series);
@@ -102,10 +79,10 @@ public class LineChartController {
             XYChart.Series<Number, Number> trendSeries = new XYChart.Series<>();
             trendSeries.setName("Тренд");
 
-            LocalDate endDate = points.keySet().stream().max(LocalDate::compareTo).orElse(startDate);
+            YearMonth endDate = points.keySet().stream().max(YearMonth::compareTo).orElse(startDate);
 
             double startX = 0;
-            double endX = (double) ChronoUnit.DAYS.between(startDate, endDate);
+            double endX = (double) ChronoUnit.MONTHS.between(startDate, endDate);
 
             double startY = linRegParams.a() * startX + linRegParams.b();
             double endY = linRegParams.a() * endX + linRegParams.b();

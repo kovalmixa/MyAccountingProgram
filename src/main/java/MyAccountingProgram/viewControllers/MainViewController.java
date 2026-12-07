@@ -121,7 +121,7 @@ public class MainViewController {
     private LineChartController incomeLineChart;
     private LineChartController lossLineChart;
     private LineChartController totalLineChart;
-    private LineChartController exchangeRateLineChart;
+    private LineChartController lossShareLineChart;
 
     //#region FXML UI Fields
 
@@ -254,7 +254,6 @@ public class MainViewController {
             Platform.runLater(this::render);
         });
 
-        // Отдельный лисенер для второй вкладки, не затрагивающий первую вкладку
         currencyList2.valueProperty().addListener((obs, oldCurrency, newCurrency) -> {
             if (updatingCurrencyList || newCurrency == null || newCurrency.equals(selectedCurrency2)) return;
             selectedCurrency2 = newCurrency;
@@ -276,7 +275,7 @@ public class MainViewController {
         Loaded<LineChartController> incomeLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
         Loaded<LineChartController> lossLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
         Loaded<LineChartController> totalLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
-        Loaded<LineChartController> rateLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
+        Loaded<LineChartController> lossShareLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
 
         if (incomeLoaded != null) {
             incomeLineChart = incomeLoaded.controller();
@@ -286,22 +285,13 @@ public class MainViewController {
             lossLineChart = lossLoaded.controller();
             chartsGrid.add(lossLoaded.root(), 0, 1);
         }
+        if (lossShareLoaded != null) {
+            lossShareLineChart = lossShareLoaded.controller();
+            chartsGrid.add(lossShareLoaded.root(), 1, 0);
+        }
         if (totalLoaded != null) {
             totalLineChart = totalLoaded.controller();
-            chartsGrid.add(totalLoaded.root(), 1, 0);
-        }
-        if (rateLoaded != null) {
-            exchangeRateLineChart = rateLoaded.controller();
-            chartsGrid.add(rateLoaded.root(), 1, 1);
-
-            List<String> availableCurrencies = transactionController.getAvailableCurrencies();
-            if (availableCurrencies.isEmpty()) availableCurrencies = List.of("USD", "EUR");
-            
-            // Настройка собственного селектора валюты для графика курса (не трогает общие фильтры)
-            exchangeRateLineChart.setupCurrencySelector(availableCurrencies, selectedRateCurrency, () -> {
-                selectedRateCurrency = exchangeRateLineChart.getSelectedRateCurrency();
-                updateExchangeRateChartOnly(); // Обновляем только график курса
-            });
+            chartsGrid.add(totalLoaded.root(), 1, 1);
         }
     }
 
@@ -630,14 +620,6 @@ public class MainViewController {
         changeText.setFill(FFHelper.signColor(isInverseColor ? -value : value));
     }
 
-    private void updateExchangeRateChartOnly() {
-        if (exchangeRateLineChart == null) return;
-        var period = periodList != null && periodList.getValue() != null ? periodList.getValue() : selectedTimePeriod;
-        var exchangeRates = currencyHandler.getRatesFromDate(selectedRateCurrency, period.getStartDate());
-        exchangeRateLineChart.setData(String.format("EXCHANGE RATE (%s)", selectedRateCurrency), exchangeRates, Color.GREEN);
-        exchangeRateLineChart.setSumValueText(String.format("Current: %,.2f", currencyHandler.getExchangeRateForToday(selectedRateCurrency)));
-    }
-
     private void updateTotalViewAndCharts() {
         var currentPeriod = periodList.getValue();
         if (currentPeriod == null) currentPeriod = selectedTimePeriod;
@@ -648,9 +630,11 @@ public class MainViewController {
         var transactions = transactionController.getTransactionsByPeriod(currentPeriod.getStartDate(), LocalDate.now())
             .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();        
 
-        Map<LocalDate, Double> incomes = new TreeMap<>();
-        Map<LocalDate, Double> losses = new TreeMap<>();
-        Map<LocalDate, Double> totals = new TreeMap<>();
+        // Изменили ключи мап с LocalDate на YearMonth для группировки по месяцам
+        Map<YearMonth, Double> incomes = new TreeMap<>();
+        Map<YearMonth, Double> losses = new TreeMap<>();
+        Map<YearMonth, Double> lossRatios = new TreeMap<>();
+        Map<YearMonth, Double> totals = new TreeMap<>();
 
         for (var t : transactions) {
             double convertedAmount = t.amount();
@@ -659,18 +643,26 @@ public class MainViewController {
                 if (!converted.isEmpty()) convertedAmount = converted.get(0);
             }
             
-            if (t.type() == TransactionType.INCOME) incomes.merge(t.date(), convertedAmount, Double::sum);
-            else losses.merge(t.date(), convertedAmount, Double::sum);
+            // Превращаем дату транзакции в YearMonth
+            YearMonth monthKey = YearMonth.from(t.date());
+
+            if (t.type() == TransactionType.INCOME) incomes.merge(monthKey, convertedAmount, Double::sum);
+            else losses.merge(monthKey, convertedAmount, Double::sum);
         }
 
-        Set<LocalDate> allDates = new TreeSet<>();
-        allDates.addAll(incomes.keySet());
-        allDates.addAll(losses.keySet());
+        Set<YearMonth> allMonths = new TreeSet<>();
+        allMonths.addAll(incomes.keySet());
+        allMonths.addAll(losses.keySet());
 
-        for (LocalDate date : allDates) {
-            double income = incomes.getOrDefault(date, 0.0);
-            double loss = losses.getOrDefault(date, 0.0);
-            totals.put(date, income - loss);
+        for (YearMonth month : allMonths) {
+            double income = incomes.getOrDefault(month, 0.0);
+            double loss = losses.getOrDefault(month, 0.0);
+            
+            // Считаем отношение потерь к доходам за месяц (в процентах или долях, в зависимости от логики графика)
+            double ratio = income == 0 ? (loss == 0 ? 0.0 : 100.0) : (loss / income * 100.0);
+            lossRatios.put(month, ratio);
+            
+            totals.put(month, income - loss);
         }
 
         incomeLineChart.setData(String.format("INCOME (%s)", currency), incomes, Color.GREEN);
@@ -679,20 +671,19 @@ public class MainViewController {
         lossLineChart.setData(String.format("LOSS (%s)", currency), losses, Color.RED);
         lossLineChart.setSumValueText("Total: " + FFHelper.formatMoney(-lossLineChart.getSumValue(), currency));
         lossLineChart.setSumTextColor(FFHelper.signColor(-lossLineChart.getSumValue()));
+        lossShareLineChart.setData("LOSS / INCOME (%)", lossRatios, Color.RED);
 
         totalLineChart.setData(String.format("TOTAL (%s)", currency), totals, Color.GREEN);
         totalLineChart.setSumValueText("Total: " + FFHelper.formatMoney(totalLineChart.getSumValue(), currency));
 
-        updateExchangeRateChartOnly();
-
-        int activeDays = Math.max(1, (int) transactions.stream().map(Transaction::date).distinct().count());
+        int activeMonths = Math.max(1, allMonths.size());
         double totalIncomeSum = incomes.values().stream().mapToDouble(Double::doubleValue).sum();
         double totalLossSum = losses.values().stream().mapToDouble(Double::doubleValue).sum();
         double netProfitSum = totalIncomeSum - totalLossSum;
 
-        double avgIncome = totalIncomeSum / activeDays;
-        double avgLoss = totalLossSum / activeDays;
-        double avgNetProfit = netProfitSum / activeDays;
+        double avgIncome = totalIncomeSum / activeMonths;
+        double avgLoss = totalLossSum / activeMonths;
+        double avgNetProfit = netProfitSum / activeMonths;
         double avgShare = totalIncomeSum == 0 ? (totalLossSum == 0 ? 0.0 : 100.0) : (totalLossSum / totalIncomeSum * 100.0);
 
         incomeValue2.setText("Avg Income: " + FFHelper.formatMoney(avgIncome, currency));

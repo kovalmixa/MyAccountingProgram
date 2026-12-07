@@ -3,7 +3,6 @@
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.chart.AreaChart?>
 <?import javafx.scene.chart.NumberAxis?>
-<?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.Pane?>
 <?import javafx.scene.layout.VBox?>
@@ -23,7 +22,6 @@
          <children>
             <Text fx:id="sumText" strokeType="OUTSIDE" strokeWidth="0.0" text="Text" />
             <Pane HBox.hgrow="ALWAYS" />
-            <ComboBox fx:id="rateCurrencyComboBox" prefWidth="100.0" visible="false" managed="false" />
             <Text fx:id="linePercText" strokeType="OUTSIDE" strokeWidth="0.0" text="Text" textAlignment="RIGHT" />
          </children>
          <padding>
