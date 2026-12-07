@@ -19,12 +19,12 @@ public class CurrencyHandler {
     private static CurrencyHandler instance;
 
     private final HttpClient httpClient;
-    private Map<String, Double> exchangeRates = new HashMap<>(); 
+    private final Map<String, Map<String, Double>> ratesCache = new HashMap<>(); 
 
     public CurrencyHandler() {
         this.httpClient = HttpClient.newHttpClient();
-        this.exchangeRates = fetchRatesForDate(LocalDate.now());
-        this.exchangeRates.put("UAH", 1.0);
+        LocalDate today = LocalDate.now();
+        ratesCache.put(today.format(API_OUT_FORMAT), fetchRatesForDate(today));
     }
 
     public static CurrencyHandler getInstance() {
@@ -32,8 +32,14 @@ public class CurrencyHandler {
         return instance;
     }
 
-    public double getExchangeRateForToday(String valcode) {
-        return exchangeRates.getOrDefault(valcode, 1.0);
+    public Map<String, Double> getRatesForDate(LocalDate date) {
+        String dateKey = date.format(API_OUT_FORMAT);
+        
+        if (ratesCache.containsKey(dateKey)) return ratesCache.get(dateKey);
+
+        Map<String, Double> rates = fetchRatesForDate(date);
+        ratesCache.put(dateKey, rates);
+        return rates;
     }
 
     public Map<String, Double> fetchRatesForDate(LocalDate date) {
@@ -53,14 +59,13 @@ public class CurrencyHandler {
             rates = parseRatesByCurrency(response.body());
             rates.put("UAH", 1.0);
         } catch (Exception e) {
-            e.printStackTrace();
+            rates.put("UAH", 1.0);
         }
         return rates;
     }
 
     private Map<String, Double> parseRatesByCurrency(String json) {
         Map<String, Double> parsedRates = new LinkedHashMap<>();
-
         String[] entries = json.split("\\},\\{");
         Pattern ccPattern = Pattern.compile("\"cc\":\"([A-Z]{3})\"");
         Pattern ratePattern = Pattern.compile("\"rate\":([0-9.]+)");
@@ -79,7 +84,7 @@ public class CurrencyHandler {
     }
 
     public List<Double> ConvertToUAH(Map<String, Double> currencyAmounts, LocalDate date) {
-        Map<String, Double> dateRates = fetchRatesForDate(date);
+        Map<String, Double> dateRates = getRatesForDate(date);
         return currencyAmounts.entrySet().stream()
             .mapToDouble(entry -> {
                 double amount = entry.getValue();

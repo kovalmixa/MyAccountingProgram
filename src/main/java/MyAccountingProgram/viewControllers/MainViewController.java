@@ -630,7 +630,6 @@ public class MainViewController {
         var transactions = transactionController.getTransactionsByPeriod(currentPeriod.getStartDate(), LocalDate.now())
             .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();        
 
-        // Изменили ключи мап с LocalDate на YearMonth для группировки по месяцам
         Map<YearMonth, Double> incomes = new TreeMap<>();
         Map<YearMonth, Double> losses = new TreeMap<>();
         Map<YearMonth, Double> lossRatios = new TreeMap<>();
@@ -643,7 +642,6 @@ public class MainViewController {
                 if (!converted.isEmpty()) convertedAmount = converted.get(0);
             }
             
-            // Превращаем дату транзакции в YearMonth
             YearMonth monthKey = YearMonth.from(t.date());
 
             if (t.type() == TransactionType.INCOME) incomes.merge(monthKey, convertedAmount, Double::sum);
@@ -657,8 +655,6 @@ public class MainViewController {
         for (YearMonth month : allMonths) {
             double income = incomes.getOrDefault(month, 0.0);
             double loss = losses.getOrDefault(month, 0.0);
-            
-            // Считаем отношение потерь к доходам за месяц (в процентах или долях, в зависимости от логики графика)
             double ratio = income == 0 ? (loss == 0 ? 0.0 : 100.0) : (loss / income * 100.0);
             lossRatios.put(month, ratio);
             
