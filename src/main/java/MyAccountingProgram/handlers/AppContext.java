@@ -5,7 +5,6 @@ import MyAccountingProgram.database.TransactionTypeController;
 
 public final class AppContext {
     private static final AppContext INSTANCE = new AppContext();
-
     private final TransactionController transactions = new TransactionController();
     private final TransactionTypeController types = new TransactionTypeController();
 

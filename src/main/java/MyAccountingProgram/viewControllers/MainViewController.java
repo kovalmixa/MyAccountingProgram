@@ -21,10 +21,10 @@ import javafx.scene.chart.PieChart;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.TabPane;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Text;
@@ -34,26 +34,31 @@ import java.time.Year;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class MainViewController {
     //#region Fields
 
     private static final int GRID_COLUMNS = 3;
+    private static final int MAX_DAYS_IN_MONTH = 31;
     private static final DateTimeFormatter MONTH_FORMAT = DateTimeFormatter.ofPattern("LLLL yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter MONTH_SHORT_FORMAT = DateTimeFormatter.ofPattern("LLL yyyy", Locale.ENGLISH);
     private static final String ALL_CURRENCIES = "All";
 
+    private record TransactionsPerMonth(YearMonth month, List<Transaction> transactions) {}
     private record Summary(Map<String, Double> groups, double income, double loss) {}
+
     private enum TimePeriod {
         ALL("All") {
             @Override
@@ -97,13 +102,16 @@ public class MainViewController {
             return displayName;
         }
     }
-    
+
     private final CurrencyHandler currencyHandler = CurrencyHandler.getInstance();
     private final ResourcesHandler resources = ResourcesHandler.getInstance();
     private final TransactionController transactionController = AppContext.getInstance().transactions();
     private final Set<YearMonth> sessionMonths = new HashSet<>();
 
-    private String selectedRateCurrency = "USD";
+    private final List<Loaded<CellViewController>> dayCells = new ArrayList<>(MAX_DAYS_IN_MONTH);
+    private TransactionsPerMonth cachedTransactionsCurMonth = null;
+    private TransactionsPerMonth cachedTransactionsPrevMonth = null;
+
     private TimePeriod selectedTimePeriod = TimePeriod.SIX_MONTHS;
     private Set<YearMonth> dbMonths = Set.of();
     private YearMonth selectedMonth = YearMonth.now();
@@ -127,6 +135,15 @@ public class MainViewController {
 
     @FXML
     private TabPane tabPane;
+
+    @FXML
+    private VBox placeholderBox;
+
+    @FXML
+    private Text placeholderText;
+
+    @FXML
+    private Button createTableButton;
 
     @FXML
     private Text monthTitle;
@@ -221,10 +238,33 @@ public class MainViewController {
         percPerc.setText("0%");
         totalPerc.setText("0%");
 
+        initCellsOnce();
+
         incomePie = createPie();
         lossPie = createPie();
         allPie = createPie();
         loadAndAttachLineCharts();
+    }
+
+    private void initCellsOnce() {
+        transactionGrid.getChildren().clear();
+        transactionGrid.getColumnConstraints().clear();
+        transactionGrid.getRowConstraints().clear();
+
+        for (int i = 0; i < GRID_COLUMNS; i++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(100.0 / GRID_COLUMNS);
+            column.setHgrow(Priority.ALWAYS);
+            transactionGrid.getColumnConstraints().add(column);
+        }
+
+        for (int idx = 0; idx < MAX_DAYS_IN_MONTH; idx++) {
+            Loaded<CellViewController> cell = resources.loadWithController("/cell/CellView.fxml");
+            if (cell != null) {
+                dayCells.add(cell);
+                transactionGrid.add(cell.root(), idx % GRID_COLUMNS, idx / GRID_COLUMNS);
+            }
+        }
     }
 
     private PieChartController createPie() {
@@ -239,8 +279,9 @@ public class MainViewController {
     }
 
     private void setupListeners() {
-        prevButton.setOnAction(event -> handlePreviousPeriod());
-        nextButton.setOnAction(event -> handleNextPeriod());
+        createTableButton.setOnAction(event -> goToMonth(selectedMonth));
+        prevButton.setOnAction(event -> goToMonth(selectedMonth.minusMonths(1)));
+        nextButton.setOnAction(event -> goToMonth(selectedMonth.plusMonths(1)));
 
         yearList.valueProperty().addListener((obs, oldYear, newYear) -> {
             if (updatingYearList || newYear == null || newYear == selectedMonth.getYear()) return;
@@ -271,7 +312,7 @@ public class MainViewController {
         });
     }
 
-    private void loadAndAttachLineCharts(){
+    private void loadAndAttachLineCharts() {
         Loaded<LineChartController> incomeLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
         Loaded<LineChartController> lossLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
         Loaded<LineChartController> totalLoaded = resources.loadWithController("/prefabs/LineChartView.fxml");
@@ -298,14 +339,6 @@ public class MainViewController {
     //#endregion Initialization
 
     //#region Navigation & Period Control
-
-    private void handlePreviousPeriod() {
-        goToMonth(selectedMonth.minusMonths(1));
-    }
-
-    private void handleNextPeriod() {
-        goToMonth(selectedMonth.plusMonths(1));
-    }
 
     private void goToMonth(YearMonth month) {
         if (!tableExists(month)) sessionMonths.add(month);
@@ -372,10 +405,26 @@ public class MainViewController {
         }
     }
 
-    private List<Transaction> getMonthTransactions(YearMonth month) {
-        String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
-        return transactionController.getTransactionsByPeriod(month.atDay(1), month.atEndOfMonth())
-                .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();
+    private void loadMonthTransactionsAsync(YearMonth month, TransactionsPerMonth currentCache, Consumer<TransactionsPerMonth> onLoaded) {
+        if (currentCache != null && currentCache.month().equals(month)) {
+            onLoaded.accept(currentCache);
+            return;
+        }
+
+        final String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
+
+        CompletableFuture.supplyAsync(() -> {
+            var transactions = transactionController.getTransactionsByPeriod(month.atDay(1), month.atEndOfMonth())
+                    .stream()
+                    .filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode()))
+                    .toList();
+            return new TransactionsPerMonth(month, transactions);
+        }).thenAccept(newCache -> {
+            Platform.runLater(() -> onLoaded.accept(newCache));
+        }).exceptionally(ex -> {
+            ex.printStackTrace();
+            return null;
+        });
     }
 
     private String getDisplayCurrency() {
@@ -399,43 +448,111 @@ public class MainViewController {
             updateLineChartsPeriodList();
             updateCurrencyList(currencyList2, selectedCurrency2);
             updateTotalViewAndCharts();
-        }
-        else {
+        } else {
             boolean exists = tableExists(selectedMonth);
             if (exists) sessionMonths.add(selectedMonth);
-
-            List<Transaction> monthTransactions = getMonthTransactions(selectedMonth);
-            Summary summary = summarize(monthTransactions);
-            Summary previousSummary = summarize(getMonthTransactions(selectedMonth.minusMonths(1)));
 
             monthTitle.setText(MONTH_FORMAT.format(selectedMonth));
             updateYearList();
             updateCurrencyList(currencyList1, selectedCurrency);
             updateNavigationButtons();
-            if (exists) buildMonthTable(monthTransactions);
-            else buildCreatePlaceholder();
-            buildTransactionsGroup(summary);
-            updatePies(summary);
-            updateResults(summary, previousSummary);
+
+            if (!exists) buildCreatePlaceholder();
+            loadMonthTransactionsAsync(selectedMonth, cachedTransactionsCurMonth, curResult -> {
+                if (curResult.month().equals(this.selectedMonth)) {
+                    this.cachedTransactionsCurMonth = curResult;
+                    if (exists) buildMonthTable(curResult.transactions());
+                    renderMonthSummaries(exists);
+                }
+            });
+            loadMonthTransactionsAsync(selectedMonth.minusMonths(1), cachedTransactionsPrevMonth, prevResult -> {
+                if (prevResult.month().equals(this.selectedMonth.minusMonths(1))) {
+                    this.cachedTransactionsPrevMonth = prevResult;
+                    renderMonthSummaries(exists);
+                }
+            });
+
         }
+
+    }
+
+    private void renderMonthSummaries(boolean exists) {
+        YearMonth prevMonth = selectedMonth.minusMonths(1);
+
+        boolean isCurReady = cachedTransactionsCurMonth != null && cachedTransactionsCurMonth.month().equals(selectedMonth);
+        boolean isPrevReady = cachedTransactionsPrevMonth != null && cachedTransactionsPrevMonth.month().equals(prevMonth);
+
+        if (!isCurReady || !isPrevReady) return;
+
+        var curMonthTransactions = cachedTransactionsCurMonth.transactions();
+        var prevMonthTransactions = cachedTransactionsPrevMonth.transactions();
+
+        Summary summary = summarize(curMonthTransactions);
+        Summary previousSummary = summarize(prevMonthTransactions);
+
+        buildTransactionsGroup(summary);
+        updatePies(summary);
+        updateResults(summary, previousSummary);
+    }
+
+    private void buildCreatePlaceholder() {
+        resetGrid();
+
+        if (transactionGrid != null) {
+            transactionGrid.setVisible(false);
+            transactionGrid.setManaged(false);
+        }
+
+        placeholderText.setText("There is no transactions table for " + MONTH_FORMAT.format(selectedMonth) + " yet.");
+        createTableButton.setText("Create table for " + MONTH_FORMAT.format(selectedMonth)
+                + " (" + selectedMonth.lengthOfMonth() + " days)");
+
+        placeholderBox.setVisible(true);
+        placeholderBox.setManaged(true);
     }
 
     private void buildMonthTable(List<Transaction> monthTransactions) {
-        Map<LocalDate, List<Transaction>> byDay = monthTransactions.stream()
-                .collect(Collectors.groupingBy(Transaction::date));
-        List<CellViewController> cellViewControllers = new ArrayList<>();
+        if (placeholderBox != null) {
+            placeholderBox.setVisible(false);
+            placeholderBox.setManaged(false);
+        }
+        transactionGrid.setVisible(true);
+        transactionGrid.setManaged(true);
 
         resetGrid();
-        for (int day = 1; day <= selectedMonth.lengthOfMonth(); day++) {
-            LocalDate date = selectedMonth.atDay(day);
-            Loaded<CellViewController> cell = resources.loadWithController("/cell/CellView.fxml");
-            if (cell == null) continue;
+        populateCells(monthTransactions);
+    }
 
-            cell.controller().setData(date, byDay.getOrDefault(date, List.of()),
-                    () -> Platform.runLater(() -> openDay(date)));
+    private void resetGrid() {
+        for (Loaded<CellViewController> cell : dayCells)
+            if (cell != null && cell.controller() != null) cell.controller().clear();
+    }
+
+    private void populateCells(List<Transaction> monthTransactions) {
+        Map<LocalDate, List<Transaction>> byDay = monthTransactions.stream()
+                .collect(Collectors.groupingBy(Transaction::date));
+
+        List<CellViewController> cellViewControllers = new ArrayList<>();
+        int daysInMonth = selectedMonth.lengthOfMonth();
+
+        for (int index = 0; index < dayCells.size(); index++) {
+            Loaded<CellViewController> cell = dayCells.get(index);
+
+            boolean inMonth = index < daysInMonth;
+            cell.root().setVisible(inMonth);
+            cell.root().setManaged(inMonth);
+
+            if (!inMonth) {
+                continue;
+            }
+
+            int day = index + 1;
+            LocalDate date = selectedMonth.atDay(day);
+
+            cell.controller().setBackgroundColor("transparent");
+            cell.controller().setData(date, byDay.getOrDefault(date, List.of()), () -> Platform.runLater(() -> openDay(date)));
             if (date.equals(LocalDate.now())) cell.controller().setBackgroundColor("#fff7d6");
-            int index = day - 1;
-            transactionGrid.add(cell.root(), index % GRID_COLUMNS, index / GRID_COLUMNS);
+
             cellViewControllers.add(cell.controller());
         }
 
@@ -451,20 +568,6 @@ public class MainViewController {
             if (amount == 0) continue;
             cvc.setBackgroundColor(FFHelper.gradientColorHex(min, max, amount));
         }
-    }
-
-    private void buildCreatePlaceholder() {
-        resetGrid();
-
-        Text message = new Text("There is no transactions table for " + MONTH_FORMAT.format(selectedMonth) + " yet.");
-        Button createButton = new Button("Create table for " + MONTH_FORMAT.format(selectedMonth)
-                + " (" + selectedMonth.lengthOfMonth() + " days)");
-        createButton.setOnAction(event -> goToMonth(selectedMonth));
-
-        VBox box = new VBox(10.0, message, createButton);
-        box.setAlignment(Pos.CENTER);
-        box.setPadding(new Insets(40.0, 0.0, 40.0, 0.0));
-        transactionGrid.add(box, 0, 0, GRID_COLUMNS, 1);
     }
 
     private void buildTransactionsGroup(Summary summary) {
@@ -519,18 +622,6 @@ public class MainViewController {
         }
     }
 
-    private void resetGrid() {
-        transactionGrid.getChildren().clear();
-        transactionGrid.getColumnConstraints().clear();
-        transactionGrid.getRowConstraints().clear();
-        for (int i = 0; i < GRID_COLUMNS; i++) {
-            ColumnConstraints column = new ColumnConstraints();
-            column.setPercentWidth(100.0 / GRID_COLUMNS);
-            column.setHgrow(Priority.ALWAYS);
-            transactionGrid.getColumnConstraints().add(column);
-        }
-    }
-
     //#endregion Table & UI Builders
 
     //#region Pie charts Management
@@ -578,9 +669,7 @@ public class MainViewController {
 
     private double toDisplayAmount(Transaction t) {
         String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
-        System.out.println("Currency filter: " + currencyFilter);
         if (currencyFilter != null || "UAH".equalsIgnoreCase(t.valcode())) return t.amount();
-        System.out.println(String.format("Amount: %.2f, %s", t.amount(), t.valcode()));
         return currencyHandler.ConvertToUAH(Map.of(t.valcode(), t.amount()), t.date())
                 .stream().mapToDouble(Double::doubleValue).sum();
     }
@@ -613,8 +702,8 @@ public class MainViewController {
                 total, FFHelper.relativeChange(total, prevTotal), false);
     }
 
-    private void showResult(Text valueText, Text changeText, String caption, String formattedValue, 
-        Double value, Double change, boolean isInverseColor) {
+    private void showResult(Text valueText, Text changeText, String caption, String formattedValue,
+                           Double value, Double change, boolean isInverseColor) {
         valueText.setText(caption + ": " + formattedValue);
         valueText.setFill(FFHelper.signColor(isInverseColor ? -value : value));
 
@@ -628,9 +717,9 @@ public class MainViewController {
 
         String currency = getDisplayCurrency2();
         String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency2) ? null : selectedCurrency2;
-        
+
         var transactions = transactionController.getTransactionsByPeriod(currentPeriod.getStartDate(), LocalDate.now())
-            .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();        
+                .stream().filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode())).toList();
 
         Map<YearMonth, Double> incomes = new TreeMap<>();
         Map<YearMonth, Double> losses = new TreeMap<>();
@@ -643,7 +732,7 @@ public class MainViewController {
                 List<Double> converted = currencyHandler.ConvertToUAH(Map.of(t.valcode(), t.amount()), t.date());
                 if (!converted.isEmpty()) convertedAmount = converted.get(0);
             }
-            
+
             YearMonth monthKey = YearMonth.from(t.date());
 
             if (t.type() == TransactionType.INCOME) incomes.merge(monthKey, convertedAmount, Double::sum);
@@ -659,7 +748,7 @@ public class MainViewController {
             double loss = losses.getOrDefault(month, 0.0);
             double ratio = income == 0 ? (loss == 0 ? 0.0 : 100.0) : (loss / income * 100.0);
             lossRatios.put(month, ratio);
-            
+
             totals.put(month, income - loss);
         }
 
@@ -691,7 +780,7 @@ public class MainViewController {
         lossValue2.setFill(FFHelper.signColor(-avgLoss));
 
         percValue2.setText(String.format(Locale.ROOT, "Avg Loss/Income: %.1f%%", avgShare));
-        
+
         totalValue2.setText("Avg Net Profit: " + FFHelper.formatMoney(avgNetProfit, currency));
         totalValue2.setFill(FFHelper.signColor(avgNetProfit));
     }

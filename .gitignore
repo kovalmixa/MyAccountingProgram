@@ -3,6 +3,8 @@ custom-jre/
 dist/
 input-jar/
 *.db
+*.sqlite
+*.sqlite3
 
 ### Java template
 *.class
