@@ -43,8 +43,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class MainViewController {
@@ -56,7 +54,6 @@ public class MainViewController {
     private static final DateTimeFormatter MONTH_SHORT_FORMAT = DateTimeFormatter.ofPattern("LLL yyyy", Locale.ENGLISH);
     private static final String ALL_CURRENCIES = "All";
 
-    private record TransactionsPerMonth(YearMonth month, List<Transaction> transactions) {}
     private record Summary(Map<String, Double> groups, double income, double loss) {}
 
     private enum TimePeriod {
@@ -109,8 +106,6 @@ public class MainViewController {
     private final Set<YearMonth> sessionMonths = new HashSet<>();
 
     private final List<Loaded<CellViewController>> dayCells = new ArrayList<>(MAX_DAYS_IN_MONTH);
-    private TransactionsPerMonth cachedTransactionsCurMonth = null;
-    private TransactionsPerMonth cachedTransactionsPrevMonth = null;
 
     private TimePeriod selectedTimePeriod = TimePeriod.SIX_MONTHS;
     private Set<YearMonth> dbMonths = Set.of();
@@ -405,26 +400,12 @@ public class MainViewController {
         }
     }
 
-    private void loadMonthTransactionsAsync(YearMonth month, TransactionsPerMonth currentCache, Consumer<TransactionsPerMonth> onLoaded) {
-        if (currentCache != null && currentCache.month().equals(month)) {
-            onLoaded.accept(currentCache);
-            return;
-        }
-
-        final String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
-
-        CompletableFuture.supplyAsync(() -> {
-            var transactions = transactionController.getTransactionsByPeriod(month.atDay(1), month.atEndOfMonth())
-                    .stream()
-                    .filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode()))
-                    .toList();
-            return new TransactionsPerMonth(month, transactions);
-        }).thenAccept(newCache -> {
-            Platform.runLater(() -> onLoaded.accept(newCache));
-        }).exceptionally(ex -> {
-            ex.printStackTrace();
-            return null;
-        });
+    private List<Transaction> loadMonthTransactions(YearMonth month) {
+        String currencyFilter = ALL_CURRENCIES.equals(selectedCurrency) ? null : selectedCurrency;
+        return transactionController.getTransactionsByPeriod(month.atDay(1), month.atEndOfMonth())
+                .stream()
+                .filter(t -> currencyFilter == null || currencyFilter.equalsIgnoreCase(t.valcode()))
+                .toList();
     }
 
     private String getDisplayCurrency() {
@@ -457,36 +438,20 @@ public class MainViewController {
             updateCurrencyList(currencyList1, selectedCurrency);
             updateNavigationButtons();
 
-            if (!exists) buildCreatePlaceholder();
-            loadMonthTransactionsAsync(selectedMonth, cachedTransactionsCurMonth, curResult -> {
-                if (curResult.month().equals(this.selectedMonth)) {
-                    this.cachedTransactionsCurMonth = curResult;
-                    if (exists) buildMonthTable(curResult.transactions());
-                    renderMonthSummaries(exists);
-                }
-            });
-            loadMonthTransactionsAsync(selectedMonth.minusMonths(1), cachedTransactionsPrevMonth, prevResult -> {
-                if (prevResult.month().equals(this.selectedMonth.minusMonths(1))) {
-                    this.cachedTransactionsPrevMonth = prevResult;
-                    renderMonthSummaries(exists);
-                }
-            });
+            List<Transaction> curMonthTransactions = loadMonthTransactions(selectedMonth);
+            List<Transaction> prevMonthTransactions = loadMonthTransactions(selectedMonth.minusMonths(1));
 
+            if (!exists) {
+                buildCreatePlaceholder();
+            } else {
+                buildMonthTable(curMonthTransactions);
+            }
+
+            renderMonthSummaries(curMonthTransactions, prevMonthTransactions);
         }
-
     }
 
-    private void renderMonthSummaries(boolean exists) {
-        YearMonth prevMonth = selectedMonth.minusMonths(1);
-
-        boolean isCurReady = cachedTransactionsCurMonth != null && cachedTransactionsCurMonth.month().equals(selectedMonth);
-        boolean isPrevReady = cachedTransactionsPrevMonth != null && cachedTransactionsPrevMonth.month().equals(prevMonth);
-
-        if (!isCurReady || !isPrevReady) return;
-
-        var curMonthTransactions = cachedTransactionsCurMonth.transactions();
-        var prevMonthTransactions = cachedTransactionsPrevMonth.transactions();
-
+    private void renderMonthSummaries(List<Transaction> curMonthTransactions, List<Transaction> prevMonthTransactions) {
         Summary summary = summarize(curMonthTransactions);
         Summary previousSummary = summarize(prevMonthTransactions);
 
